@@ -1,0 +1,34 @@
+# Виртуальное окружение
+venv/
+.venv/
+env/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Секреты
+.env
+
+# Данные парсера / состояние Yandex Assistant (генерируются заново)
+data/parsed_docs/*
+!data/parsed_docs/.gitkeep
+data/yandex_state.json
+
+# Логи
+*.log
+
+# IDE
+.vscode/
+.idea/
+
+# Установщики / бинарники, случайно попавшие в проект
+*.deb
+*.exe
+*.msi
+
+# OS
+.DS_Store
+Thumbs.db

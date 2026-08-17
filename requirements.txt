@@ -1,0 +1,8 @@
+python-telegram-bot>=21.0
+python-dotenv>=1.0
+SQLAlchemy>=2.0
+psycopg2-binary>=2.9
+selenium>=4.27
+yandex-cloud-ml-sdk>=0.5
+openai>=1.50
+requests>=2.31
