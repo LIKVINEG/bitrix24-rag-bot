@@ -1,153 +1,89 @@
-import json
 import logging
-from pathlib import Path
-from typing import Optional, Tuple
-
-import openai
 import requests
-from yandex_cloud_ml_sdk import YCloudML
-
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-SEARCH_INDEX_NAME = "bitrix24-api-docs-index"
-STATE_FILE = Path("data/yandex_state.json")
-RESPONSES_API_BASE_URL = "https://rest-assistant.api.cloud.yandex.net/v1"
-STT_SYNC_URL = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
+class YandexAIHandler:
+    def __init__(self):
+        self.folder_id = settings.yandex_folder_id
+        self.api_key = settings.yandex_api_key
 
-ASSISTANT_INSTRUCTION = (
-    "Ты — ассистент технической поддержки для разработчиков, работающих с REST API Bitrix24. "
-    "Отвечай кратко, по делу, на русском языке, и только на основе информации из базы знаний. "
-    "Если ответа нет в документации — честно скажи, что не нашёл информацию, и предложи "
-    "проверить официальную документацию на https://apidocs.bitrix24.ru/."
-)
-
-_sdk: Optional[YCloudML] = None
-_responses_client: Optional[openai.OpenAI] = None
-_search_index = None
-
-
-def _get_sdk() -> YCloudML:
-    global _sdk
-    if _sdk is None:
-        _sdk = YCloudML(folder_id=settings.yandex_folder_id, auth=settings.yandex_api_key)
-    return _sdk
-
-
-def _get_responses_client() -> openai.OpenAI:
-    global _responses_client
-    if _responses_client is None:
-        _responses_client = openai.OpenAI(
-            api_key=settings.yandex_api_key,
-            base_url=RESPONSES_API_BASE_URL,
-            project=settings.yandex_folder_id,
-        )
-    return _responses_client
-
-
-def _model_uri() -> str:
-    return f"gpt://{settings.yandex_folder_id}/{settings.yandex_gpt_model}"
-
-
-def _load_state() -> dict:
-    if STATE_FILE.exists():
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    return {}
-
-
-def _save_state(state: dict) -> None:
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def transcribe_voice(audio_bytes: bytes, lang: str = "ru-RU") -> str:
-    response = requests.post(
-        STT_SYNC_URL,
-        params={
-            "folderId": settings.yandex_folder_id,
-            "lang": lang,
-            "format": "oggopus",
-        },
-        headers={"Authorization": f"Api-Key {settings.yandex_api_key}"},
-        data=audio_bytes,
-        timeout=30,
-    )
-    response.raise_for_status()
-    result = response.json().get("result", "").strip()
-    if not result:
-        raise RuntimeError("Yandex SpeechKit вернул пустой результат распознавания.")
-    return result
-
-
-def rebuild_knowledge_base() -> None:
-    global _search_index
-
-    sdk = _get_sdk()
-    docs_dir = Path(settings.parsed_docs_dir)
-    doc_paths = sorted(docs_dir.glob("*.txt"))
-    if not doc_paths:
-        raise RuntimeError(
-            f"В {docs_dir} нет .txt файлов — сначала запусти парсер: "
-            f"python -m app.main --update-kb (он сам вызывает парсер перед этим шагом)."
-        )
-
-    _cleanup_old_resources(sdk)
-
-    logger.info("Загружаю %s файлов документации в Yandex Cloud...", len(doc_paths))
-    uploaded_files = [sdk.files.upload(str(path)) for path in doc_paths]
-
-    logger.info("Строю поисковый индекс...")
-    operation = sdk.search_indexes.create_deferred(uploaded_files, name=SEARCH_INDEX_NAME)
-    search_index = operation.wait()
-    logger.info("Индекс готов: %s", search_index.id)
-
-    _search_index = search_index
-    _save_state({"search_index_id": search_index.id})
-
-
-def _cleanup_old_resources(sdk: YCloudML) -> None:
-    state = _load_state()
-    old_index_id = state.get("search_index_id")
-    if old_index_id:
+    def get_embedding(self, text: str, text_type: str = "query"):
+        # text_type: "query" или "doc"
+        url = "https://llm.api.cloud.yandex.net/foundationModels/v1/textEmbedding"
+        headers = {
+            "Authorization": f"Api-Key {self.api_key}",
+            "x-folder-id": self.folder_id,
+            "Content-Type": "application/json"
+        }
+        data = {
+            "modelUri": f"emb://{self.folder_id}/text-search-{text_type}/latest",
+            "text": text
+        }
+        
         try:
-            sdk.search_indexes.get(old_index_id).delete()
-        except Exception as exc:  # best-effort — не блокируем пересборку базы
-            logger.warning("Не удалось удалить старый индекс %s: %s", old_index_id, exc)
+            response = requests.post(url, headers=headers, json=data, timeout=10)
+            response.raise_for_status()
+            return response.json().get("embedding")
+        except Exception as e:
+            logger.error(f"Ошибка получения эмбеддинга: {e}")
+            return None
 
+    def get_answer(self, user_question: str, context_data: str = "") -> str:
+        if context_data == "НЕДОСТАТОЧНО_ИНФОРМАЦИИ" or not context_data.strip():
+            return "К сожалению, в базе знаний нет информации по этому вопросу. Уточните запрос или обратитесь к документации."
 
-def _get_search_index_id() -> str:
-    global _search_index
-    if _search_index is not None:
-        return _search_index.id
+        headers = {
+            "Authorization": f"Api-Key {self.api_key}",
+            "x-folder-id": self.folder_id,
+            "Content-Type": "application/json"
+        }
 
-    state = _load_state()
-    index_id = state.get("search_index_id")
-    if not index_id:
-        raise RuntimeError(
-            "База знаний ещё не построена. Запусти сначала: python -m app.main --update-kb"
+        system_prompt = (
+            "Ты — ассистент по документации API Bitrix24. "
+            "Отвечай на вопрос пользователя развернуто и понятно, используя ТОЛЬКО предоставленный ниже КОНТЕКСТ.\n"
+            "В конце своего ответа ОБЯЗАТЕЛЬНО укажи ссылку на первоисточник из контекста в формате: 'Источник: <URL>'.\n\n"
+            f"КОНТЕКСТ:\n{context_data}"
         )
-    return index_id
+
+        data = {
+            "modelUri": f"gpt://{self.folder_id}/yandexgpt/latest",
+            "completionOptions": {
+                "stream": False,
+                "temperature": 0.2,
+                "maxTokens": "1000"
+            },
+            "messages": [
+                {"role": "system", "text": system_prompt},
+                {"role": "user", "text": user_question}
+            ]
+        }
+
+        try:
+            response = requests.post(
+                "https://llm.api.cloud.yandex.net/foundationModels/v1/completion",
+                headers=headers,
+                json=data,
+                timeout=15
+            )
+            response.raise_for_status()
+            return response.json()["result"]["alternatives"][0]["message"]["text"]
+        except Exception as e:
+            logger.error(f"Ошибка генерации ответа Yandex GPT: {e}")
+            return "Произошла ошибка при генерации ответа."
 
 
-def ask(question: str, previous_response_id: Optional[str] = None) -> Tuple[str, str]:
-    client = _get_responses_client()
-    search_index_id = _get_search_index_id()
-
-    response = client.responses.create(
-        model=_model_uri(),
-        instructions=ASSISTANT_INSTRUCTION,
-        tools=[{"type": "file_search", "vector_store_ids": [search_index_id]}],
-        input=question,
-        previous_response_id=previous_response_id,
-    )
-
-    answer = response.output_text
-    return answer, response.id
-
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    rebuild_knowledge_base()
-    reply, _rid = ask("Как получить список сделок через REST API?")
-    print(reply)
+def transcribe_voice(audio_bytes: bytes) -> str:
+    url = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
+    headers = {
+        "Authorization": f"Api-Key {settings.yandex_api_key}"
+    }
+    
+    try:
+        response = requests.post(url, headers=headers, data=audio_bytes, timeout=15)
+        response.raise_for_status()
+        return response.json().get("result", "")
+    except Exception as e:
+        logger.error(f"Ошибка распознавания речи: {e}")
+        raise RuntimeError("Не удалось распознать голосовое сообщение.")

@@ -1,3 +1,8 @@
+"""
+Вспомогательный модуль очистки временных данных проекта:
+  - старые файлы документации в data/parsed_docs перед повторным парсингом;
+  - каталоги __pycache__ (для порядка перед коммитом в git).
+"""
 import logging
 import shutil
 from pathlib import Path
@@ -8,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 def clear_parsed_docs() -> int:
+    """Удаляет все ранее сохранённые файлы документации перед новым парсингом."""
     docs_dir = Path(settings.parsed_docs_dir)
     if not docs_dir.exists():
         return 0
@@ -22,6 +28,7 @@ def clear_parsed_docs() -> int:
 
 
 def clear_pycache(root: str = ".") -> int:
+    """Удаляет все каталоги __pycache__ в проекте."""
     removed = 0
     for cache_dir in Path(root).rglob("__pycache__"):
         shutil.rmtree(cache_dir, ignore_errors=True)

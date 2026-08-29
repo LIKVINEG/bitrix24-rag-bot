@@ -1,6 +1,12 @@
+"""
+Низкоуровневые CRUD-функции. Каждая принимает уже открытую сессию SQLAlchemy.
+
+Модули за пределами app/db/ (tg_bot, main и т.д.) не должны импортировать
+этот файл напрямую — используйте app.db.operations.
+"""
 from typing import List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Interaction, User
@@ -25,7 +31,7 @@ def create_user(
         last_name=last_name,
     )
     session.add(user)
-    session.flush()
+    session.flush()  # чтобы user.id был доступен до коммита
     return user
 
 
@@ -48,3 +54,11 @@ def get_last_interactions(session: Session, user_id: int, limit: int = 10) -> Li
         .limit(limit)
     )
     return list(session.scalars(stmt))
+
+
+def count_users(session: Session) -> int:
+    return session.scalar(select(func.count()).select_from(User)) or 0
+
+
+def count_interactions(session: Session) -> int:
+    return session.scalar(select(func.count()).select_from(Interaction)) or 0

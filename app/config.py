@@ -31,6 +31,26 @@ class Settings:
     parsed_docs_dir: str
     parser_max_pages: int
     parser_headless: bool
+    bitrix_docs_include_prefixes: tuple
+
+    admin_telegram_ids: frozenset
+
+
+def _parse_admin_ids(raw: Optional[str]) -> frozenset:
+    if not raw:
+        return frozenset()
+    ids = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part:
+            ids.add(int(part))
+    return frozenset(ids)
+
+
+def _parse_prefixes(raw: Optional[str]) -> tuple:
+    if not raw or not raw.strip():
+        return ("/api-reference/",)
+    return tuple(p.strip() for p in raw.split(",") if p.strip())
 
 
 def load_settings() -> Settings:
@@ -57,10 +77,14 @@ def load_settings() -> Settings:
         parsed_docs_dir=_get_env(
             "PARSED_DOCS_DIR", required=False, default="data/parsed_docs"
         ),
-        parser_max_pages=int(_get_env("PARSER_MAX_PAGES", required=False, default="60")),
+        parser_max_pages=int(_get_env("PARSER_MAX_PAGES", required=False, default="480")),
         parser_headless=_get_env(
             "PARSER_HEADLESS", required=False, default="true"
         ).lower() == "true",
+        bitrix_docs_include_prefixes=_parse_prefixes(
+            os.getenv("BITRIX_DOCS_INCLUDE_PREFIXES", "/api-reference/")
+        ),
+        admin_telegram_ids=_parse_admin_ids(os.getenv("ADMIN_TELEGRAM_IDS")),
     )
 
 

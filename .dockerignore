@@ -1,0 +1,11 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.env
+data/parsed_docs/*
+data/qdrant_db/
+data/yandex_state.json
+.git/
+.gitignore
+*.md

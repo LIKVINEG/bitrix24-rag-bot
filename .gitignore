@@ -12,9 +12,11 @@ __pycache__/
 # Секреты
 .env
 
-# Данные парсера / состояние Yandex Assistant (генерируются заново)
+# Векторная база Qdrant и временные данные парсера
+data/qdrant_db/
 data/parsed_docs/*
 !data/parsed_docs/.gitkeep
+data/kb_hashes.json
 data/yandex_state.json
 
 # Логи

@@ -12,7 +12,7 @@ Base = declarative_base()
 
 
 def init_db() -> None:
-    from app.db import models  # noqa: F401 — импорт нужен, чтобы модели зарегистрировались в Base.metadata
+    from app.db import models
 
     Base.metadata.create_all(bind=engine)
 
